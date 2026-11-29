@@ -84,29 +84,36 @@ class LockService : Service() {
 
         val foregroundPackage = getForegroundPackageName() ?: return
 
-        // Skip our own package
+        // Skip our own package — but reset lastPromptedPackage so we re-prompt next time
         if (foregroundPackage == packageName) {
+            lastPromptedPackage = null
             return
         }
 
         if (repository.isAppLocked(foregroundPackage)) {
             if (!repository.isTempUnlocked(foregroundPackage)) {
+                // Re-prompt every time the app comes to foreground (lastPromptedPackage resets
+                // whenever our own UI or another app is in front, so returning to a locked app
+                // always triggers the lock screen again)
                 if (lastPromptedPackage != foregroundPackage) {
                     lastPromptedPackage = foregroundPackage
                     launchLockScreen(foregroundPackage)
                 }
+            } else {
+                // App is temp-unlocked: keep lastPromptedPackage so we don't re-prompt
+                lastPromptedPackage = foregroundPackage
             }
         } else {
-            if (lastPromptedPackage == foregroundPackage) {
-                lastPromptedPackage = null
-            }
+            // Not a locked app — reset so switching back to a locked app always prompts
+            lastPromptedPackage = null
         }
     }
 
     private fun getForegroundPackageName(): String? {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val endTime = System.currentTimeMillis()
-        val startTime = endTime - 1500
+        // Use a wider window (3 s) so we never miss a RESUME event between polling ticks
+        val startTime = endTime - 3000
         val usageEvents = usm.queryEvents(startTime, endTime) ?: return null
 
         val event = UsageEvents.Event()
