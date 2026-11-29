@@ -28,33 +28,41 @@ jobs:
       - name: Grant execute permission to gradlew
         run: chmod +x gradlew
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Decode keystore
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > supermobile.jks
+
+      - name: Build Release APK (firmado)
+        run: ./gradlew assembleRelease --no-daemon
+        env:
+          SIGNING_STORE_FILE: ${{ github.workspace }}/supermobile.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       - name: Rename APK
-        run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AppLock-Pro.apk
+        run: mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/AppLock-Pro.apk
 
       - name: Delete previous release if exists
         run: gh release delete latest --yes || true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create Release with APK
+      - name: Create Release with APK firmado
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: "AppLock Pro — Última versión"
           body: |
-            🔐 **AppLock Pro** — Build automático
+            🔐 **AppLock Pro** — APK firmado y listo para instalar
 
-            **Novedades de seguridad:**
-            - PIN guardado con hash SHA-256
-            - Límite de 5 intentos + bloqueo 30 s
-            - Unlock temporal máximo 5 minutos
-            - BootReceiver protegido
+            ✅ APK firmado con certificado Super Mobile
+            ✅ Se puede actualizar sin desinstalar
+            ✅ PIN con hash SHA-256
+            ✅ Límite de intentos + bloqueo automático
 
-            📥 Descarga el archivo **AppLock-Pro.apk**
-          files: app/build/outputs/apk/debug/AppLock-Pro.apk
+            📥 Descarga **AppLock-Pro.apk**
+          files: app/build/outputs/apk/release/AppLock-Pro.apk
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
