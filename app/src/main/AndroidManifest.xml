@@ -15,7 +15,6 @@
         android:label="AppLock Pro"
         android:theme="@style/Theme.AppLock"
         android:usesCleartextTraffic="false"
-        android:debuggable="false"
         android:extractNativeLibs="false">
 
         <activity
