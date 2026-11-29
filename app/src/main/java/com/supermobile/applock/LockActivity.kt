@@ -30,7 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +49,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.supermobile.applock.data.AppLockRepository
 import com.supermobile.applock.service.LockService
 import com.supermobile.applock.ui.theme.AppLockProTheme
+import kotlinx.coroutines.delay
 
 class LockActivity : ComponentActivity() {
 
@@ -88,18 +92,12 @@ class LockActivity : ComponentActivity() {
                     LockScreen(
                         appName = appName,
                         appIcon = appIcon,
-                        onPinEntered = { enteredPin ->
-                            if (enteredPin == repository.pin) {
-                                lockedPackage?.let { repository.setTempUnlocked(it) }
-                                finish()
-                                true
-                            } else {
-                                false
-                            }
+                        repository = repository,
+                        onUnlocked = {
+                            lockedPackage?.let { repository.setTempUnlocked(it) }
+                            finish()
                         },
-                        onCancel = {
-                            goHome()
-                        }
+                        onCancel = { goHome() }
                     )
                 }
             }
@@ -120,11 +118,27 @@ class LockActivity : ComponentActivity() {
 fun LockScreen(
     appName: String,
     appIcon: Drawable?,
-    onPinEntered: (String) -> Boolean,
+    repository: AppLockRepository,
+    onUnlocked: () -> Unit,
     onCancel: () -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("Incorrect PIN. Try again.") }
+    var isLockedOut by remember { mutableStateOf(repository.isLockedOut()) }
+    var lockoutSeconds by remember { mutableLongStateOf(repository.lockoutRemainingSeconds()) }
+
+    // Countdown del bloqueo
+    LaunchedEffect(isLockedOut) {
+        if (isLockedOut) {
+            while (repository.isLockedOut()) {
+                lockoutSeconds = repository.lockoutRemainingSeconds()
+                delay(1000)
+            }
+            isLockedOut = false
+            isError = false
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -136,16 +150,12 @@ fun LockScreen(
         Spacer(modifier = Modifier.height(32.dp))
 
         // App Info Header
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (appIcon != null) {
                 Image(
                     bitmap = appIcon.toBitmap(80, 80).asImageBitmap(),
                     contentDescription = appName,
-                    modifier = Modifier
-                        .size(80.dp)
-                        .clip(CircleShape)
+                    modifier = Modifier.size(80.dp).clip(CircleShape)
                 )
             } else {
                 Icon(
@@ -168,9 +178,10 @@ fun LockScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Enter PIN to access",
+                text = if (isLockedOut) "Too many attempts" else "Enter PIN to access",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (isLockedOut) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -188,7 +199,7 @@ fun LockScreen(
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    isError -> MaterialTheme.colorScheme.error
+                                    isError || isLockedOut -> MaterialTheme.colorScheme.error
                                     isFilled -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.outlineVariant
                                 }
@@ -199,9 +210,16 @@ fun LockScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (isError) {
+            if (isLockedOut) {
                 Text(
-                    text = "Incorrect PIN. Try again.",
+                    text = "Try again in $lockoutSeconds seconds",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else if (isError) {
+                Text(
+                    text = errorMessage,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -210,7 +228,7 @@ fun LockScreen(
             }
         }
 
-        // Keypad
+        // Keypad (deshabilitado durante bloqueo)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -231,6 +249,7 @@ fun LockScreen(
                     for (key in row) {
                         KeypadButton(
                             text = key,
+                            enabled = !isLockedOut,
                             onClick = {
                                 isError = false
                                 when (key) {
@@ -241,10 +260,21 @@ fun LockScreen(
                                             val newPin = pin + key
                                             pin = newPin
                                             if (newPin.length == 4) {
-                                                val success = onPinEntered(newPin)
-                                                if (!success) {
+                                                if (repository.verifyPin(newPin)) {
+                                                    repository.resetFailedAttempts()
+                                                    onUnlocked()
+                                                } else {
+                                                    val attempts = repository.recordFailedAttempt()
                                                     isError = true
                                                     pin = ""
+                                                    isLockedOut = repository.isLockedOut()
+                                                    lockoutSeconds = repository.lockoutRemainingSeconds()
+                                                    errorMessage = if (isLockedOut) {
+                                                        "Too many attempts. Locked."
+                                                    } else {
+                                                        val remaining = 5 - attempts
+                                                        "Incorrect PIN. $remaining attempt${if (remaining == 1) "" else "s"} left."
+                                                    }
                                                 }
                                             }
                                         }
@@ -264,6 +294,7 @@ fun LockScreen(
 @Composable
 fun KeypadButton(
     text: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Box(
@@ -271,21 +302,26 @@ fun KeypadButton(
         modifier = Modifier
             .size(72.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onClick() }
+            .background(
+                if (enabled) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            )
+            .clickable(enabled = enabled) { onClick() }
     ) {
         if (text == "DEL") {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Backspace,
                 contentDescription = "Delete",
-                tint = MaterialTheme.colorScheme.onSurface
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface
+                       else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
             )
         } else {
             Text(
                 text = text,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = if (enabled) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
             )
         }
     }

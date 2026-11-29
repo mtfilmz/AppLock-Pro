@@ -182,7 +182,7 @@ fun MainAppScreen(repository: AppLockRepository) {
             title = "Set Up Master PIN",
             subtitle = "Create a 4-digit PIN to secure your applications",
             onPinCreated = { pin ->
-                repository.pin = pin
+                repository.setPin(pin)
                 isPinSet = true
                 if (hasUsagePermission && hasOverlayPermissionState) {
                     LockService.startService(context)
@@ -358,9 +358,9 @@ fun MainAppScreen(repository: AppLockRepository) {
 
     if (showChangePinDialog) {
         ChangePinDialog(
-            currentPin = repository.pin ?: "",
+            repository = repository,
             onPinChanged = { newPin ->
-                repository.pin = newPin
+                repository.setPin(newPin)
                 showChangePinDialog = false
             },
             onDismiss = { showChangePinDialog = false }
@@ -669,7 +669,7 @@ fun PinSetupScreen(
 
 @Composable
 fun ChangePinDialog(
-    currentPin: String,
+    repository: AppLockRepository,
     onPinChanged: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -709,9 +709,11 @@ fun ChangePinDialog(
             Button(
                 onClick = {
                     if (step == 1) {
-                        if (oldPinInput == currentPin) {
+                        // Verificar con hash, nunca comparar PIN plano
+                        if (repository.verifyPin(oldPinInput)) {
                             step = 2
                             error = null
+                            oldPinInput = ""
                         } else {
                             error = "Incorrect current PIN"
                         }

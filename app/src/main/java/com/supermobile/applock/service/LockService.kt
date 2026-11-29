@@ -74,7 +74,7 @@ class LockService : Service() {
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
-                delay(500)
+                delay(1000)
             }
         }
     }
@@ -106,7 +106,7 @@ class LockService : Service() {
     private fun getForegroundPackageName(): String? {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val endTime = System.currentTimeMillis()
-        val startTime = endTime - 3000
+        val startTime = endTime - 1500
         val usageEvents = usm.queryEvents(startTime, endTime) ?: return null
 
         val event = UsageEvents.Event()
