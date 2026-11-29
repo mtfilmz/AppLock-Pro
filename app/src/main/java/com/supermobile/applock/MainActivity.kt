@@ -52,6 +52,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -675,58 +678,114 @@ fun ChangePinDialog(
 ) {
     var oldPinInput by remember { mutableStateOf("") }
     var newPinInput by remember { mutableStateOf("") }
-    var step by remember { mutableStateOf(1) } // 1: Verify Old, 2: Enter New
+    var confirmNewPinInput by remember { mutableStateOf("") }
+    var step by remember { mutableStateOf(1) } // 1: Verify Old, 2: New PIN, 3: Confirm New
     var error by remember { mutableStateOf<String?>(null) }
+    // VULNERABILIDAD #4 FIX: límite de intentos también en cambio de PIN
+    var oldPinAttempts by remember { mutableStateOf(0) }
+    val maxOldPinAttempts = 3
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (step == 1) "Enter Current PIN" else "Enter New 4-Digit PIN")
+            Text(when (step) {
+                1 -> "Enter Current PIN"
+                2 -> "Enter New PIN"
+                else -> "Confirm New PIN"
+            })
         },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val input = if (step == 1) oldPinInput else newPinInput
+                val input = when (step) {
+                    1 -> oldPinInput
+                    2 -> newPinInput
+                    else -> confirmNewPinInput
+                }
+                // VULNERABILIDAD #3 FIX: PIN oculto con PasswordVisualTransformation
                 OutlinedTextField(
                     value = input,
                     onValueChange = {
                         if (it.length <= 4 && it.all { char -> char.isDigit() }) {
                             error = null
-                            if (step == 1) oldPinInput = it else newPinInput = it
+                            when (step) {
+                                1 -> oldPinInput = it
+                                2 -> newPinInput = it
+                                else -> confirmNewPinInput = it
+                            }
                         }
                     },
                     label = { Text("PIN") },
                     singleLine = true,
-                    isError = error != null
+                    isError = error != null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
 
                 error?.let {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+
+                if (step == 1 && oldPinAttempts > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "${maxOldPinAttempts - oldPinAttempts} attempt(s) remaining",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (step == 1) {
-                        // Verificar con hash, nunca comparar PIN plano
-                        if (repository.verifyPin(oldPinInput)) {
-                            step = 2
-                            error = null
-                            oldPinInput = ""
-                        } else {
-                            error = "Incorrect current PIN"
+                    when (step) {
+                        1 -> {
+                            if (repository.isLockedOut()) {
+                                error = "Too many attempts. Wait ${repository.lockoutRemainingSeconds()}s"
+                                return@Button
+                            }
+                            if (repository.verifyPin(oldPinInput)) {
+                                repository.resetFailedAttempts()
+                                step = 2
+                                error = null
+                                oldPinInput = ""
+                            } else {
+                                oldPinAttempts++
+                                repository.recordFailedAttempt()
+                                if (oldPinAttempts >= maxOldPinAttempts) {
+                                    onDismiss() // cerrar diálogo tras 3 intentos fallidos
+                                } else {
+                                    error = "Incorrect PIN"
+                                    oldPinInput = ""
+                                }
+                            }
                         }
-                    } else {
-                        if (newPinInput.length == 4) {
-                            onPinChanged(newPinInput)
-                        } else {
-                            error = "PIN must be 4 digits"
+                        2 -> {
+                            if (newPinInput.length == 4) {
+                                // VULNERABILIDAD #5 FIX: no permitir PIN igual al anterior
+                                if (repository.verifyPin(newPinInput)) {
+                                    error = "New PIN must be different from current PIN"
+                                } else {
+                                    step = 3
+                                    error = null
+                                }
+                            } else {
+                                error = "PIN must be exactly 4 digits"
+                            }
+                        }
+                        else -> {
+                            if (confirmNewPinInput == newPinInput) {
+                                onPinChanged(newPinInput)
+                            } else {
+                                error = "PINs do not match"
+                                confirmNewPinInput = ""
+                            }
                         }
                     }
                 }
             ) {
-                Text(if (step == 1) "Next" else "Save")
+                Text(when (step) { 1 -> "Next"; 2 -> "Next"; else -> "Save" })
             }
         },
         dismissButton = {

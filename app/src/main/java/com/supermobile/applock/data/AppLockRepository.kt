@@ -3,6 +3,7 @@ package com.supermobile.applock.data
 import android.content.Context
 import android.content.SharedPreferences
 import java.security.MessageDigest
+import java.security.SecureRandom
 
 class AppLockRepository(context: Context) {
     private val prefs: SharedPreferences =
@@ -10,6 +11,7 @@ class AppLockRepository(context: Context) {
 
     companion object {
         private const val KEY_PIN_HASH = "user_pin_hash"
+        private const val KEY_PIN_SALT = "user_pin_salt"
         private const val KEY_LOCKED_APPS = "locked_apps"
         private const val KEY_SERVICE_ENABLED = "service_enabled"
 
@@ -36,21 +38,40 @@ class AppLockRepository(context: Context) {
         private var failedAttempts = 0
         private var lockoutUntil = 0L
 
-        fun hashPin(pin: String): String {
+        fun hashPin(pin: String, salt: String): String {
+            // VULNERABILIDAD #6 FIX: SHA-256 con sal única por dispositivo
             val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = digest.digest(pin.toByteArray(Charsets.UTF_8))
+            val input = "$salt:$pin"
+            val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        fun generateSalt(): String {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
             return bytes.joinToString("") { "%02x".format(it) }
         }
     }
 
-    // Setter: guarda solo el hash, nunca el PIN plano
+    // Obtener o generar sal persistente por dispositivo
+    private fun getOrCreateSalt(): String {
+        val existing = prefs.getString(KEY_PIN_SALT, null)
+        if (existing != null) return existing
+        val newSalt = generateSalt()
+        prefs.edit().putString(KEY_PIN_SALT, newSalt).apply()
+        return newSalt
+    }
+
+    // Setter: guarda hash con sal, nunca el PIN plano
     fun setPin(pin: String) {
-        prefs.edit().putString(KEY_PIN_HASH, hashPin(pin)).apply()
+        val salt = getOrCreateSalt()
+        prefs.edit().putString(KEY_PIN_HASH, hashPin(pin, salt)).apply()
     }
 
     fun verifyPin(enteredPin: String): Boolean {
         val storedHash = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        return hashPin(enteredPin) == storedHash
+        val salt = prefs.getString(KEY_PIN_SALT, "") ?: ""
+        return hashPin(enteredPin, salt) == storedHash
     }
 
     val isPinSet: Boolean
