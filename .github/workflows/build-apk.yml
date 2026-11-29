@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,9 +31,30 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Rename APK
+        run: mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/AppLock-Pro.apk
+
+      - name: Delete previous release if exists
+        run: gh release delete latest --yes || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Release with APK
+        uses: softprops/action-gh-release@v2
         with:
-          name: AppLock-Pro-Debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+          tag_name: latest
+          name: "AppLock Pro — Última versión"
+          body: |
+            🔐 **AppLock Pro** — Build automático
+
+            **Novedades de seguridad:**
+            - PIN guardado con hash SHA-256
+            - Límite de 5 intentos + bloqueo 30 s
+            - Unlock temporal máximo 5 minutos
+            - BootReceiver protegido
+
+            📥 Descarga el archivo **AppLock-Pro.apk**
+          files: app/build/outputs/apk/debug/AppLock-Pro.apk
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
