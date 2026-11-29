@@ -17,9 +17,8 @@ class AppLockRepository(context: Context) {
         private const val MAX_ATTEMPTS = 5
         private const val LOCKOUT_DURATION_MS = 30_000L // 30 segundos bloqueado
 
-        // Unlock temporal: máximo 5 minutos absolutos, sliding 30s
-        private const val UNLOCK_SLIDING_MS = 30_000L
-        private const val UNLOCK_MAX_MS = 300_000L // 5 minutos máximo
+        // Bloqueo extremo: sin sliding, sin gracia — se bloquea al ir a segundo plano
+        // El servicio llama clearTempUnlocked() en cuanto otra app toma el frente
 
         @Volatile
         private var instance: AppLockRepository? = null
@@ -112,34 +111,16 @@ class AppLockRepository(context: Context) {
 
     fun setTempUnlocked(packageName: String) {
         synchronized(tempUnlockedMap) {
-            val now = System.currentTimeMillis()
-            val existing = tempUnlockedMap[packageName]
-            val firstUnlock = existing?.first ?: now
-            tempUnlockedMap[packageName] = Pair(firstUnlock, now)
+            // Marca como desbloqueada — sin tiempo de gracia
+            tempUnlockedMap[packageName] = Pair(System.currentTimeMillis(), System.currentTimeMillis())
         }
     }
 
     fun isTempUnlocked(packageName: String): Boolean {
         synchronized(tempUnlockedMap) {
-            val entry = tempUnlockedMap[packageName] ?: return false
-            val now = System.currentTimeMillis()
-            val (firstUnlock, lastActivity) = entry
-
-            // Expirado por tiempo máximo absoluto (5 min)
-            if (now - firstUnlock > UNLOCK_MAX_MS) {
-                tempUnlockedMap.remove(packageName)
-                return false
-            }
-
-            // Expirado por inactividad (30 s sin actividad)
-            if (now - lastActivity > UNLOCK_SLIDING_MS) {
-                tempUnlockedMap.remove(packageName)
-                return false
-            }
-
-            // Actualizar última actividad (sliding)
-            tempUnlockedMap[packageName] = Pair(firstUnlock, now)
-            return true
+            // Bloqueo extremo: solo está desbloqueada si está en el mapa
+            // El servicio borra la entrada en cuanto la app va a segundo plano
+            return tempUnlockedMap.containsKey(packageName)
         }
     }
 

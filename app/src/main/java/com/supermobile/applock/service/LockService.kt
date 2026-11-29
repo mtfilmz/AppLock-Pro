@@ -84,27 +84,33 @@ class LockService : Service() {
 
         val foregroundPackage = getForegroundPackageName() ?: return
 
-        // Skip our own package — but reset lastPromptedPackage so we re-prompt next time
+        // Nuestra propia UI está al frente (pantalla de PIN) — resetear y esperar
         if (foregroundPackage == packageName) {
             lastPromptedPackage = null
             return
         }
 
+        // BLOQUEO EXTREMO: si había una app desbloqueada y ahora hay otra app al frente,
+        // revocar el unlock inmediatamente
+        if (lastPromptedPackage != null && lastPromptedPackage != foregroundPackage) {
+            repository.clearTempUnlocked(lastPromptedPackage!!)
+            lastPromptedPackage = null
+        }
+
         if (repository.isAppLocked(foregroundPackage)) {
             if (!repository.isTempUnlocked(foregroundPackage)) {
-                // Re-prompt every time the app comes to foreground (lastPromptedPackage resets
-                // whenever our own UI or another app is in front, so returning to a locked app
-                // always triggers the lock screen again)
+                // App bloqueada sin unlock válido — mostrar pantalla de PIN
                 if (lastPromptedPackage != foregroundPackage) {
                     lastPromptedPackage = foregroundPackage
                     launchLockScreen(foregroundPackage)
                 }
             } else {
-                // App is temp-unlocked: keep lastPromptedPackage so we don't re-prompt
+                // App desbloqueada actualmente — mantener registro
                 lastPromptedPackage = foregroundPackage
             }
         } else {
-            // Not a locked app — reset so switching back to a locked app always prompts
+            // App no bloqueada al frente — limpiar registro
+            // (el unlock de cualquier app bloqueada ya fue revocado arriba)
             lastPromptedPackage = null
         }
     }
